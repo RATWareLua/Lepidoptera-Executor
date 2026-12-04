@@ -101,6 +101,6 @@ Native integrations drive the executor through `Executor.Entry`: `Start(payloadD
 
 - The Executor is client-side. It runs in your game process and uses the game's own client paths; it does not proxy or change the server. A request the server refuses stays refused.
 - A running script cannot be killed; it stops when it checks `StopToken` / `IsStopRequested` or calls `Sleep`. An endless loop that never checks keeps the host `Running`.
-- Demos are written against a specific game build. A patch can rename a type or member; scripts report the missing name and stop instead of guessing. The native-offset demo `head_follow.cs` needs a manual update after such a patch.
+- Demos are written against a specific game build. A patch can rename a type or member; scripts report the missing name and stop instead of guessing. `head_follow.cs` is a fun script that depends on native animation offsets: it needs a manual update after every patch and is unlikely to be updated.
 - `oculus_map.cs` is marked in its header as a concept, not a finished tool.
 - License: BSD-3-Clause, Copyright (c) 2026 RATZone. See [LICENSE](LICENSE).
