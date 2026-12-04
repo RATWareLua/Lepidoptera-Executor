@@ -83,8 +83,9 @@ Lepidoptera Executor\
 
 ## Quick start
 
-1. Start the game and load the payload into its process with the loader of your build.
-2. Enable MCP in `mcp.cfg` (`enabled=1`, `port=47615`) and register the server:
+Load the payload into the game process with the loader of your build.
+
+MCP is off by default. Set `enabled=1` and `port=47615` in `mcp.cfg`, then register the server:
 
 ```
 claude mcp add --transport http --scope user WuWaExec http://127.0.0.1:47615/mcp --header "Authorization: Bearer <token>"
@@ -92,7 +93,7 @@ claude mcp add --transport http --scope user WuWaExec http://127.0.0.1:47615/mcp
 
 The token is the first line of `token\Bearer.token`.
 
-3. Run code with `run_code`, or start a saved demo with `start_script`. `hello_world.cs` is the smallest one; `esp.cs` (NumPad `6`) and `noclip.cs` (NumPad `9`) show the game side.
+Run code with `run_code`, or start a saved demo with `start_script`. `hello_world.cs` is the smallest one; `esp.cs` (NumPad `6`) and `noclip.cs` (NumPad `9`) show the game side.
 
 Native integrations drive the executor through `Executor.Entry`: `Start(payloadDirectory)`, `Submit(source)`, `Check(source)`, `Poll()`, `Status()`, `Diagnostics()`. `Submit("@name")` runs `scripts\name.cs`.
 
