@@ -169,38 +169,38 @@ list in a window named `[DX] script overlay` and the Canvas ones on the backgrou
 
 ### Tabs in the NieR menu (`Nier`)
 
-A script gives the player its controls in the NieR menu itself (the one the menu key, NumPad *, opens): it adds a tab, fills it with feature cards and reads what the player chose. The executor
-draws no menu of its own for this and creates nothing on its own: a script without `Nier.Tab` adds nothing. This is how the features of the scripts reach a player who never opens the IDE.
+The NieR menu renders a YoRHa Master-Detail interface (left categorized module roster with search/filter, right framed YoRHa Dossier for the selected module, Classic Parchment & Bunker Dark themes, Top/Left/Right tab bar). The C++ layer provides the engine; C# scripts or a unified Hub project declare all tabs, sections, modules, settings and notifications.
 
-    var tab = Nier.Tab("Combat", NierIcon.Crosshair);                              // the tab of this name (made when it is not there); a tab of one name from two scripts is one tab
-    var aura = tab.Feature("Kill aura", "Hits every monster around you");           // a card with an ON/OFF switch (aura.IsOn)
-    var radius = aura.Slider("Radius", 2000f, 100f, 10000f, 100f);                  // value, minimum, maximum, step (radius.Value)
-    var shield = aura.Checkbox("Shielded");                                         // shield.Value
-    var mode = aura.Combo("Mode", 0, "Fast", "Slow");                               // mode.Value is the index, mode.Item the text; aura.Radio(...) is the same choice drawn as options
-    var label = aura.Text("Label", "hello");                                        // a text field, label.Value (240 bytes of UTF-8 at most)
-    tab.Group("Tools").Button("Reset", () => Print("reset"));                       // a card without a switch holds buttons and fields; button.WasClicked() or the callback
-    tab.Row("Reload").Button("Reload");                                             // a single widget drawn inline, without a card
-    OnEveryFrame("kill_aura", seconds => { if (aura.IsOn) Hit(radius.Value); });    // a frame callback just reads the values
+    var tab = Nier.Tab("Combat", NierIcon.Crosshair, order: 10);                  // ordered tab; same name across scripts merges into one tab
+    tab.Section("Offense");                                                       // roster section header
+    var aura = tab.Feature("Kill aura", "Hits every monster around you", badge: "K");
+    aura.Section("Targeting & Power");                                            // dossier sub-section divider
+    var radius = aura.Slider("Radius", 2000f, 100f, 10000f, 100f);
+    var shield = aura.Checkbox("Shielded");
+    var mode = aura.Combo("Mode", 0, "Fast", "Slow");                             // or aura.Radio(...)
+    var key = aura.Bind("Toggle key", 'K', NierBindMode.Toggle);                  // native keybind capture; key.WasPressed() / key.UnrealKeyName
+    var tint = aura.Color("Accent", 0xFFC8553Du, 0xFFDAD4BCu, 100f, 0, "Static", "Pulse");
+    var status = aura.Readout("Status", "idle", active: false);                   // read-only live telemetry row
+    var (rescan, reset) = aura.ButtonPair("Rescan", OnRescan, "Reset", OnReset);  // two bracket buttons in one row
+    Nier.Notify("COMBAT HUB READY");                                              // YoRHa banner toast
 
 | Member | Meaning |
 |---|---|
-| `Nier.Tab(name, icon)` | The tab (`NierIcon`: Crosshair, Chevrons, Eye, Hexagon, Stack). `tab.Remove()` takes it out. |
-| `tab.Feature(name, description, isOn)`, `tab.Group(name, description)`, `tab.Row(name)` | A card with a switch, a card without one, a single inline widget. A card of the same name from the same script is replaced. |
-| `feature.IsOn`, `feature.OnToggle(Action<bool>)` | The state of the switch (settable), and a function called when it changes. |
-| `feature.Checkbox`, `Slider`, `Combo`, `Radio`, `Text`, `Button` | The widgets; each returns a handle with `Value` (`Button`: `WasClicked()`), `OnChanged(Action<T>)` (`Button`: `OnClick(Action)`). |
-| `feature.Remove()` | Takes the card out. |
+| `Nier.Tab(name, icon, order)` | Creates/gets a tab (`NierIcon`: Crosshair, Chevrons, Eye, Hexagon, Stack, Compass, Scroll, Gear, Spark, Wheel). Optional `order > 0` fixes tab order. `tab.Remove()` removes it. |
+| `Nier.Theme`, `Nier.Placement`, `Nier.IsOpen`, `Nier.ActiveTabIndex` | Live bidirectional menu controls (`NierTheme`: Parchment / Bunker; `NierPlacement`: Top / Left / Right). |
+| `Nier.Notify(msg)`, `Nier.SelectTab(name)`, `Nier.SetToggleKey(vk, label)` | Posts a YoRHa banner toast, switches active tab, or rebinds the menu toggle key + chrome label. |
+| `tab.Section(name)` | Non-interactive YoRHa section header in the left module roster. |
+| `tab.Feature(name, description, isOn, badge)`, `tab.Group(...)`, `tab.Row(name)` | Switch module (with optional roster/dossier badge, settable via `feature.Badge`), settings group, or inline row. |
+| `feature.IsOn`, `feature.Badge`, `feature.OnToggle(Action<bool>)`, `feature.Remove()` | Switch state, dynamic badge, toggle callback, and removal. |
+| `feature.Section(name)`, `Readout(name, value, active)` | Dossier sub-section header and read-only status/telemetry row (`Value`, `Active`). |
+| `feature.Checkbox`, `Slider`, `Combo`, `MultiCombo`, `Radio`, `Text`, `Button`, `ButtonPair` | Interactive widgets (`Value`, `Mask`/`IsSelected(i)`, `WasClicked()`, `OnChanged`, `OnClick`). |
+| `feature.Bind(name, vk, mode, allowed)`, `feature.Color(name, ...)` | Native YoRHa keybind capture (`KeyCode`, `Mode`, `KeyName`, `UnrealKeyName`, `WasPressed()`, `IsDown()`) and dual-HSV + alpha color picker (`Primary`, `Secondary`, `Alpha`, `Mode`). |
 
-What a script sets is what the player sees at once; what the player sets is what `Value` returns at once (the widget points at the very memory the script reads), so a frame callback reads the
-values and nothing is copied or polled by hand. The functions `OnToggle`, `OnChanged` and `OnClick` are called on the game thread, once per frame at most, with the name of the script on their lines; one that
-fails prints its error and does not stop the others. Everything a script declared belongs to it: it is taken out of the menu when the script is unloaded, reloaded or stopped by the panic key. What
-the player set is kept in memory for the next run of the script (a widget of the same tab, card and name gets its value back, the declared value only starts it).
+What a script sets is what the player sees at once; what the player sets is what `Value` returns at once (the widget points at the very memory the script reads), so a frame callback reads the values with zero copying. `OnToggle`, `OnChanged` and `OnClick` run on the game thread, isolated per script. Everything a script declared is cleaned up on unload/reload/panic while keeping the player's values in memory for the next run, and the native UI preserves active tab, selected module and scroll positions across reloads by stable name hash.
 
-Limits: 15 tabs of scripts (the menu holds 16, the first is the Executor's own), 64 cards in a tab, 32 widgets in a card, 32 items in a list, 255 bytes in a name, 1023 values and 127 text fields in all.
-A schema over 64 KiB is not shown (a line of the output says so). The color and the key bind widgets of the menu are not offered yet.
+Limits: 15 script tabs (+1 Executor tab = 16), 64 entries per tab, 48 widgets per card, 32 items per list, 255 bytes per name, 2047 value slots and 255 text/readout slots, 64 KiB schema buffer.
 
-How it travels: the managed side keeps the model and, when it changed, writes a schema (a short binary list of tabs, cards and widgets) into the region of the shared block after the input state (`DrawChannel.MenuOffset`; the
-layout is in `Menu/NierMenu.cs` and `native/ui/ScriptMenu.h`). The native side builds the tabs of the menu from it (`nier::Shell::replaceTabs`, outside a frame) and points the widgets at the slots of the
-block, so a value has one home; only a text field is a `std::string` of the menu, kept in step with its slot. `nier_menu.cs` (in the scripts folder) is a small example.
+How it travels: the managed side keeps the model and publishes the binary schema + control commands into the shared block after the input state (`DrawChannel.MenuOffset`; layout in `Menu/NierMenu.cs` and `native/ui/ScriptMenu.h`). `nier_menu.cs` (in the scripts folder) is a small example.
 
 ### Input for scripts (`Mouse`, `Keyboard`, `Clipboard`, `Texture`)
 
