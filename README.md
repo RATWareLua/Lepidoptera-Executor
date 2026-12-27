@@ -44,12 +44,13 @@ Game assemblies change with every patch, so scripts do not depend on dumped DLLs
 ## What is included
 
 - **Desktop Loader (`LepidopteraLoader.exe`)** — YoRHa Bunker Dark Win32 + D3D11 + ImGui launcher:
-  - pulls the latest single release bundle (`LepidopteraExecutor-bundle.rar`) from GitHub (`RATWareLua/Lepidoptera-Executor`);
-  - installs the DLL, managed core, compiler, decompiler and triggers `install-third-party.cmd` for Roslyn / .NET 9 up to the `GAME READY` state in one button;
+  - pulls `LepidopteraExecutor-payload.zip` of the latest release from GitHub (`RATWareLua/Lepidoptera-Executor`) and checks it against `SHA256SUMS.txt`;
+  - installs the managed core, compiler, decompiler and triggers `install-third-party.cmd` for Roslyn / .NET 9 up to the `GAME READY` state in one button;
   - configures `mcp.cfg`, `Bearer.token` (copy / reveal / regenerate / Claude Code command), `menu_key.cfg` and `panic_key.txt` (multi-key chord capture, 2–4 keys);
   - checks PE32+ validity, target process status, `Lepidoptera_ExecutorWords` telemetry and logs (`executor.log`, `recorder.log`).
 - **Runtime and host** — Roslyn host, `Executor.Entry` (`Start`, `Submit`, `Check`, `Poll`, `Status`, `Diagnostics`), task manager, frame/tick callbacks, output capture and black-box recorder.
-- **Script API** — `Executor.Api`, `Executor.World`, `Draw`, `Nier`, `Mouse`, `Keyboard`, `Clipboard`, `Texture`, `Hooks`, `MethodHook`. Full surface: [API.md](API.md).
+- **Script API** — `Executor.Api`, `Executor.World`, `Draw`, `Nier`, `Mouse`, `Keyboard`, `Clipboard`, `Texture`, `Shaders`, `Hooks`, `MethodHook`. Full surface: [API.md](API.md).
+- **Shaders** — `Shaders.CompileFile` and `Shaders.Patch` draw what the game draws with a pixel shader of the script, written in HLSL and changed while the game runs. The guide: [SHADERS.md](SHADERS.md).
 - **MCP server** — JSON-RPC 2.0 over a loopback HTTP listener (`127.0.0.1`): write, compile and run scripts, browse live API, disassemble IL, decompile game types and query the language service. See [MCP.md](MCP.md).
 - **Hooks** — native detours through MinHook (`Hooks`) and managed method detours (`MethodHook`).
 - **Decompiler** — `ICSharpCode.Decompiler` over assemblies mapped in process memory.
@@ -77,13 +78,15 @@ Lepidoptera Executor\
 ## Quick start
 
 1. Place `LepidopteraLoader.exe` in a folder of your choice and run it.
-2. Open the **`PAYLOAD`** tab and click **`INSTALL FROM GITHUB`** — this downloads the release bundle, unpacks the DLL / compiler / decompiler / runtime and fetches the verified Microsoft Roslyn and .NET 9 packages into `Documents\Lepidoptera Executor\`.
+2. Open the **`PAYLOAD`** tab and click **`INSTALL FROM GITHUB`** — this downloads the payload of the release, unpacks the managed core, compiler and decompiler and fetches the verified Microsoft Roslyn and .NET 9 packages into `Documents\Lepidoptera Executor\`.
 3. Launch the game and click **`DEPLOY MODULE`** on the **`DEPLOY`** tab.
 4. *(Optional)* In the **`CONFIG`** tab, enable MCP (`127.0.0.1:47615`), copy the generated `claude mcp add` command and adjust hotkeys (`menu_key.cfg` / `panic_key.txt`).
+5. *(Only to write shaders)* Unpack `LepidopteraExecutor-modding.zip` of the release into `Documents\Lepidoptera Executor\`. It holds the shader compiler, the guide and an example; nobody else needs it.
 
 ## Documentation
 
 - [API.md](API.md) — complete C# script API reference
+- [SHADERS.md](SHADERS.md) — pixel shaders of your own, from the first one to layers and occlusion
 - [IDE.md](IDE.md) — YoRHa Bunker in-game IDE guide
 - [MCP.md](MCP.md) — MCP server setup, security and tools
 - [PERFORMANCE.md](PERFORMANCE.md) — profiling and optimization guide for frame callbacks

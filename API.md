@@ -22,7 +22,7 @@ A script may also declare methods, classes and `async` code; the entry point may
 References are the .NET 9 reference assemblies in the payload (`refs/`), so the whole BCL is available. Game assemblies are not referenced at
 compile time (a stub assembly for 120 thousand types is not affordable); reach a game type through reflection (`FindType("Name")`,
 `AppDomain.CurrentDomain.GetAssemblies()`, `Activator`, `MethodInfo.Invoke`) or `dynamic`. The editor completes game types and members from
-the live runtime, and the MCP tools (`docs/MCP.md`) browse them.
+the live runtime, and the MCP tools (`MCP.md`) browse them.
 
 Limits of the current implementation:
 - One script at a time: submitting while one compiles or runs answers `busy`.
@@ -39,7 +39,7 @@ Limits of the current implementation:
 | `Print(string? text)` | Writes the text as it is (braces are not interpreted). |
 | `Print(string format, params object?[] arguments)` | `string.Format` into one line of Output (two or more arguments). |
 | `PayloadDirectory` | Where the payload lives (`Documents\Lepidoptera Executor`); `scripts\` is under it. |
-| `StopToken`, `IsStopRequested` | Cancellation of the running script. |
+| `StopToken`, `IsStopRequested` | Whether the run this code belongs to was told to stop: in the body of the script, in a task it began (also long after the body has ended), in a callback it left in the game. Asked for by the stop button, by unloading or reloading the script and by the panic key. |
 | `Sleep(int milliseconds)` | Sleeps and throws `OperationCanceledException` as soon as a stop is requested. |
 | `OnGameThread(Func<T>)`, `OnGameThread(Action)` | Runs the delegate on the game thread (inside `Core.RegisterPreTick`, next frame) and returns a `Task`. Fails with a clear message outside the game. |
 | `FindType(string name)` | A type of the loaded assemblies by full or simple name (game assemblies first), or `null`. |
@@ -104,8 +104,9 @@ The IDE names every run after its tab, so the callbacks and the output of a run 
 ### Game helpers (game thread only)
 
 `Player`: `Position` (set teleports), `Velocity`, `GravityScale`, `IsCollisionEnabled` (set), `Launch(Vec3, replaceHorizontal, replaceVertical)`, `ViewForward`,
-`ViewRight`, `View` (pitch and yaw in degrees), `IsAvailable`, `Character` and `Controller` (assign to `dynamic`). `Input.IsDown(key)` and `Input.WasPressed(key)` use
-Unreal key names (`W`, `SpaceBar`, `LeftShift`, `LeftControl`, `NumPadNine`). `Vec3` is a float triple with `+ - * /`, `Length`, `Normalized`. Outside the game thread they throw
+`ViewRight`, `View` (pitch and yaw in degrees), `IsAvailable`, `Character` and `Controller` (assign to `dynamic`). `Input.IsDown(key)` and `Input.WasPressed(key)` take
+a key by name, `Keys.NumPad9` (the same set that a bind of the menu and `Keyboard` have), or the name Unreal gives it (`"NumPadNine"`; also the buttons of a gamepad, `"Gamepad_FaceButton_Bottom"`); `WasPressed` is true once per press for every callback that asks, also for a tap that was over before the frame.
+`Input.Axis(name)` is how far an axis of the game has moved in this frame (`MouseWheelAxis`, `MouseX`, `MouseY`, `Gamepad_LeftX`). All three hear what the game hears: while the menu or a script has the mouse, ask `Mouse`. `Vec3` is a float triple with `+ - * /`, `Length`, `Normalized`. Outside the game thread they throw
 an exception that says so; outside the game they say the game types are missing. Script threads use the invariant culture, so output does not depend on the region.
 
 Output is a queue of at most 4096 lines (older lines are dropped); the IDE drains it every frame.
@@ -119,8 +120,8 @@ animates, an `OnGameTick` callback keeps its picture while the game is paused, a
 Direct3D layer**, over the game, normally under the IDE and the menu (those are drawn after it), and takes no input. **The engine Canvas layer only by explicit choice**: `Draw.Layer = DrawLayer.Canvas`
 (until the callback sets it back or runs again: every run starts on Direct3D) or `Draw.OnCanvas(() => { ... })` / `Draw.OnDirect3D(() => { ... })` for a block. The Canvas holds a fixed
 number of triangles for everybody (8192 a frame) and drops a frame that needs more, so the Executor keeps all scripts together under `Draw.CanvasTriangleBudget` (8100: the frame less 92 for the frame tag, which takes 49 at most) triangles a frame, counted with
-the largest costs the backend produces (the same promises as the framework's `overlay::Painter`: a line 8, a rectangle outline 32, a filled rectangle 2 or 40 when rounded, a circle outline 96, a filled
-circle 72, a glyph 2; a polyline segment 8, a filled polygon 3 a point, an ellipse 4 a segment outlined and 3 filled, a gradient 2) and drops the commands that do not fit, in the order they were drawn. What the last frame spent and dropped is in `Lepidoptera_ExecutorWords` 13 (triangles) and 14 (dropped
+the largest costs the backend produces (the same promises as the framework's `overlay::Painter`: a line 8, a rectangle outline 32, a filled rectangle 2 or 40 when rounded (up to 156 with a radius of 30 and more), a rounded outline 96 and more, a circle outline 96 or 144 when its thickness is not a whole number, a filled
+circle 72, a glyph 2; a polyline segment 8, a filled polygon 3 a point, an ellipse 4 a segment outlined (6 when the thickness is not a whole number) and 3 filled, a gradient 2) and drops the commands that do not fit, in the order they were drawn. What the last frame spent and dropped is in `Lepidoptera_ExecutorWords` 13 (triangles) and 14 (dropped
 commands). On the Canvas the text uses the default font (Latin, Cyrillic, Greek; no Chinese), the Direct3D layer uses the editor font.
 
 **Why the frame is not let over the limit, and what the Canvas costs.** The frame tag rides on the Canvas frame: it is how the Direct3D interface (the menu, the IDE) knows which game frame it belongs to. A Canvas frame over its limit is
@@ -159,8 +160,9 @@ the real numbers are that much larger. Direct3D has no such limit; draw the many
 
 The `World*` methods work in the space of `Player.Position` and the camera. Entities keep their own position in another, origin-shifted space (`BaseActorComponent.ActorLocationProxyNoUpdate`):
 add `Player.Position - <the player's own ActorLocationProxyNoUpdate>` to them (`esp.cs` does). The projection is UE's (horizontal field of view of the final camera, read once per frame from
-`CharacterCameraManager`: `GetCameraLocation`, `GetCameraRotation`, `GetFOVAngle`; roll is ignored). Limits: a callback holds 128 KB of commands (about 4600 lines), all callbacks together 256 KB; what does
-not fit is dropped and counted, never an error. Non-finite and absurd coordinates are dropped. `Vec3.Dot` is there for your own math.
+`CharacterCameraManager`: `GetCameraLocation`, `GetCameraRotation`, `GetFOVAngle`, with its roll). Limits: a callback holds 128 KB of commands (about 4600 lines), all callbacks together 256 KB; of a
+callback that does not fit whole the commands up to the limit are drawn, the rest is dropped and counted (and said once in the output), never an error. Text is drawn and measured in sizes from 1 to
+512; a circle or an ellipse has at most 64 segments. At most 32 clips nest on a layer: one that is refused does not disturb the ones around it. Non-finite and absurd coordinates are dropped. `Vec3.Dot` is there for your own math.
 
 How it travels: the managed side joins the lists of all callbacks into one block of unmanaged memory after every frame pump (revision, byte count, command count, then 4 byte aligned records: a
 header of kind and size and the payload; the top bit of the kind marks the Canvas layer); the native side copies it when the revision changes, checks every record and draws the Direct3D ones with ImGui's draw
@@ -182,30 +184,59 @@ The NieR menu renders a YoRHa Master-Detail interface (left categorized module r
     var tint = aura.Color("Accent", 0xFFC8553Du, 0xFFDAD4BCu, 100f, 0, "Static", "Pulse");
     var status = aura.Readout("Status", "idle", active: false);                   // read-only live telemetry row
     var (rescan, reset) = aura.ButtonPair("Rescan", OnRescan, "Reset", OnReset);  // two bracket buttons in one row
-    Nier.Notify("COMBAT HUB READY");                                              // YoRHa banner toast
+    Nier.Notify("COMBAT HUB READY");                                              // a notice in the menu, or over the game while it is hidden
 
 | Member | Meaning |
 |---|---|
 | `Nier.Tab(name, icon, order)` | Creates/gets a tab (`NierIcon`: Crosshair, Chevrons, Eye, Hexagon, Stack, Compass, Scroll, Gear, Spark, Wheel). Optional `order > 0` fixes tab order. `tab.Remove()` removes it. |
 | `Nier.Theme`, `Nier.Placement`, `Nier.IsOpen`, `Nier.ActiveTabIndex` | Live bidirectional menu controls (`NierTheme`: Parchment / Bunker; `NierPlacement`: Top / Left / Right). |
-| `Nier.Notify(msg)`, `Nier.SelectTab(name)`, `Nier.SetToggleKey(vk, label)` | Posts a YoRHa banner toast, switches active tab, or rebinds the menu toggle key + chrome label. |
+| `Nier.Notify(msg)`, `Nier.SelectTab(name)`, `Nier.SetToggleKey(key, label)` | Posts a notice (a band across the menu; while the menu is hidden, a window over the game that the player can move), switches active tab, or rebinds the menu toggle key + chrome label. |
 | `tab.Section(name)` | Non-interactive YoRHa section header in the left module roster. |
 | `tab.Feature(name, description, isOn, badge)`, `tab.Group(...)`, `tab.Row(name)` | Switch module (with optional roster/dossier badge, settable via `feature.Badge`), settings group, or inline row. |
-| `feature.IsOn`, `feature.Badge`, `feature.OnToggle(Action<bool>)`, `feature.Remove()` | Switch state, dynamic badge, toggle callback, and removal. |
+| `feature.IsOn`, `feature.Badge`, `feature.IsBadgeLit`, `feature.OnToggle(Action<bool>)`, `feature.Remove()` | Switch state, dynamic badge, whether it is filled (a key whose function is active, say) or outlined, toggle callback, and removal. |
 | `feature.Section(name)`, `Readout(name, value, active)` | Dossier sub-section header and read-only status/telemetry row (`Value`, `Active`). |
 | `feature.Checkbox`, `Slider`, `Combo`, `MultiCombo`, `Radio`, `Text`, `Button`, `ButtonPair` | Interactive widgets (`Value`, `Mask`/`IsSelected(i)`, `WasClicked()`, `OnChanged`, `OnClick`). |
-| `feature.Bind(name, vk, mode, allowed)`, `feature.Color(name, ...)` | Native YoRHa keybind capture (`KeyCode`, `Mode`, `KeyName`, `UnrealKeyName`, `WasPressed()`, `IsDown()`) and dual-HSV + alpha color picker (`Primary`, `Secondary`, `Alpha`, `Mode`). |
+| `choice.SetItems(items)` | Another list for a `Combo` or a `Radio` that is in the menu already (a file was added, say). The chosen item stays chosen wherever it stands now; when it is gone, the first one is. |
+| `multi.ItemConfig(index, color, alpha, hasColor, colorLabel)` | What a right click on an item of a `MultiCombo` opens: its color (`Color`), a second one (`SecondaryColor(label, color, alpha)`) and up to eight `Checkbox(name, on)` and `Slider(name, value, min, max, step)`. |
+| `feature.Bind(name, key, mode, allowed)`, `feature.Color(name, ...)` | Native YoRHa keybind capture, `feature.Bind("Toggle key", Keys.NumPad7)` (`Key`, `Mode`, `KeyName`, `UnrealKeyName`, `WasPressed()`, `IsDown()`) and dual-HSV + alpha color picker (`Primary`, `Secondary`, `Alpha`, `Mode`). |
 
 What a script sets is what the player sees at once; what the player sets is what `Value` returns at once (the widget points at the very memory the script reads), so a frame callback reads the values with zero copying. `OnToggle`, `OnChanged` and `OnClick` run on the game thread, isolated per script. Everything a script declared is cleaned up on unload/reload/panic while keeping the player's values in memory for the next run, and the native UI preserves active tab, selected module and scroll positions across reloads by stable name hash.
 
-Limits: 15 script tabs (+1 Executor tab = 16), 64 entries per tab, 48 widgets per card, 32 items per list, 255 bytes per name, 2047 value slots and 255 text/readout slots, 64 KiB schema buffer.
+Limits: 15 script tabs (+1 Executor tab = 16), 64 entries per tab, 48 widgets per card, 32 items per list, 255 bytes per name, 240 bytes of UTF-8 per text or readout and 192 per notice (longer ones are cut between two characters), 2047 value slots and 255 text/readout slots, 64 KiB for the whole menu (cards beyond it are not shown, and it is said in the output).
 
-How it travels: the managed side keeps the model and publishes the binary schema + control commands into the shared block after the input state (`DrawChannel.MenuOffset`; layout in `Menu/NierMenu.cs` and `native/ui/ScriptMenu.h`). `nier_menu.cs` (in the scripts folder) is a small example.
+A handle whose card was removed or declared again leads nowhere: reading it gives zeros and empty texts, writing does nothing. `WasClicked()` keeps a press until it is asked for, also from a script that asks now and then from its own thread; a button with `OnClick` gives its presses to that.
+
+How it travels: the managed side keeps the model and publishes the binary schema + control commands into the shared block after the input state (`DrawChannel.MenuOffset`; layout in `Menu/MenuLayout.cs` and `native/ui/ScriptMenu.h`). `nier_menu.cs` (in the scripts folder) is a small example.
+
+### Windows over the game (`Nier.Window`)
+
+For what a script has to tell while the menu is closed: a status, a list, a progress. The executor draws the window in the style of the menu, animates it and keeps the place the player gives it; the script
+says what is in it.
+
+    var window = Nier.Window("my status", "My script", NierPlace.TopRight(24f, 200f));  // the name keeps the place, the title may be empty
+    window.Show(                                                                        // the whole content; every frame is fine, nothing happens when nothing changed
+        NierRow.Line("Walking to the goal", "128 m"),                                   // a text and a value at the right end; a long text takes up to three lines
+        NierRow.Progress("Step 3 of 7", 0.43f, "43 %"),
+        NierRow.Line("Noclip", "V", NierTone.Bright, key: "noclip"),                    // Bright: at work (filled square), Dim: waiting (hollow one)
+        NierRow.Button("Skip this step", key: "skip"));                                 // there while the menu is open
+    window.OnClick(key => { if (key == "skip") Skip(); });
+
+| Member | Meaning |
+|---|---|
+| `Nier.Window(name, title, place, minimumWidth)` | The window of that name, empty. `NierPlace`: `TopLeft`, `TopCenter`, `TopRight`, `BottomLeft`, `BottomCenter`, `BottomRight` with the distance from that corner, until the player moves it. |
+| `window.Show(rows...)`, `Show(List<NierRow>)`, `Clear()` | What it shows from now on. Without rows it is not drawn over the game. |
+| `window.IsVisible`, `Title`, `Remove()` | A window that is not visible is not there at all, not even to be placed. |
+| `window.OnClick(key => ...)` | A press on a `NierRow.Button`, on the game thread. |
+| `NierRow.Line`, `Section`, `Progress`, `Button` | The rows. One with a `key` is the same row from one `Show` to the next: a new one slides in, one that is gone slides out. |
+| `NierTone` | `Normal`, `Dim`, `Bright`, `Signal` (the red of the menu). |
+
+While the menu is open every window is shown with brackets around it, also an empty one: the player drags it (it catches at the margins and the middle of the screen), the right button brings it back to
+where the script put it. The places are in `windows.cfg` in the payload folder. The windows of a script go with it. Limits: 15 windows, 48 rows each, 48 bytes for a name, a key and a value, 160 for a text.
 
 ### Input for scripts (`Mouse`, `Keyboard`, `Clipboard`, `Texture`)
 
-The script draws its own windows, menus and text fields with `Draw`; these classes give it the input and the pictures for them. The executor provides the two layers to draw on, this input, the
-measure of the font and the textures, and nothing else: there are no widgets, no windows of its own (the IDE and the NieR menu are the only interfaces it brings).
+A window that only shows something is a `Nier.Window` (above). Windows, menus and text fields of another kind the script draws itself with `Draw`; these classes give it the input and the pictures for them. The executor provides the two layers to draw on, this input, the
+measure of the font and the textures, and nothing else: there are no widgets for them.
 
 **The mouse and the keyboard exist while the framework shows its UI**: the menu (NumPad `*`), or a script's own request. `Mouse.Open(capture)` asks for it without the menu (the cursor appears, the
 mouse and the keys are read), `Mouse.Close()` gives it back, and the player closes it with the menu key too (`Mouse.IsRequested` is false after that, `Open` asks again). **What the game keeps from the
@@ -217,12 +248,12 @@ no keys at all: for a text field); `All` is the default, `None` lets everything 
 | `Mouse.IsOpen` | The framework shows its UI: the rest is valid only then. |
 | `Mouse.X`, `Mouse.Y` | The position in the pixels of `Draw` (-1 while not open). |
 | `Mouse.IsDown(button = 0)`, `WasPressed`, `WasReleased` | Button 0 left, 1 right, 2 middle; went down / went up in this frame. |
-| `Mouse.Wheel`, `Mouse.WheelHorizontal` | The wheel since the last frame, in notches. |
+| `Mouse.Wheel`, `Mouse.WheelHorizontal` | The wheel since the last frame, in notches. The buttons and the wheel arrive also while the game steers the camera with the mouse; the position stands still then. |
 | `Mouse.IsOver(x, y, width, height)` | The position is inside the rectangle. |
 | `Mouse.Open(capture = All)`, `Close()`, `IsRequested` | Ask for the input, give it back. The request belongs to the script that made it: it is taken back, with the cursor shape, when that script is stopped or reloaded. |
 | `Mouse.Cursor` | The cursor while the mouse is open. `MouseCursor.Game` (the default) draws nothing and leaves the cursor to the game, which frees its own while ALT is held and which the system draws at the speed of the display. Any other value (Arrow, Text, Hand, Resize..., NotAllowed) is a cursor drawn in the frame: it trails the mouse by several engine frames (see the note on latency below). Stays until set again. |
 | `Keyboard.Typed` | What was typed since the last frame, as text (the layout and the shift of the player are in it). |
-| `Keyboard.IsDown(key)`, `WasPressed(key)`, `WasTyped(key[, out modifiers])` | `UiKey`: letters, `D0`..`D9`, `F1`..`F12`, the arrows, `Home`, `End`, `Backspace`, `Enter`, ... `WasTyped` also counts the repeats while the key is held (for editing keys) and tells the modifiers. |
+| `Keyboard.IsDown(key)`, `WasPressed(key)`, `WasTyped(key[, out modifiers])` | `Keys`: letters, `D0`..`D9`, `NumPad0`..`NumPad9`, `F1`..`F12`, the arrows, `Home`, `End`, `Backspace`, `Enter`, ... `WasTyped` also counts the repeats while the key is held (for editing keys) and tells the modifiers. |
 | `Keyboard.IsCtrlDown`, `IsShiftDown`, `IsAltDown` | The modifiers. |
 | `Clipboard.Text` | The text clipboard of Windows (get and set). |
 | `Texture.FromRgba(width, height, rgba)`, `Texture.Load(path)`, `Texture.Decode(bytes)` | A picture for `Draw.Image` (PNG, JPEG, BMP, TGA, GIF's first frame, PSD, PNM); made by the native side a frame or two later (`IsReady`, `IsFailed`); up to 4096 pixels on a side, 256 at once; `Dispose()` gives it back, and it goes when the script is unloaded. |
@@ -235,6 +266,20 @@ not compensated for (a guess ahead depends on the frame rate and overshoots), an
 `MouseCursor.Game` is the default because the cursor is the one thing that does not have to be drawn in the frame.
 
 Examples: `ret_on_stack.cs` is a window that the script draws and drags by its title while ALT is held.
+
+### Source of the game's code (`GameSource`)
+
+```csharp
+string text = await GameSource.OfTypeAsync("Aki.Game", "BattleUiSet");          // a type by its full or simple name
+string same = await GameSource.OfTypeAsync(typeof(BattleUiSet));
+string one = await GameSource.OfMethodAsync(method);                            // a MethodBase, or OfMemberAsync(assembly, 0x06000123)
+foreach (MemberEntry member in await GameSource.MembersAsync("Aki.Game", "BattleUiSet")) Print(member.Describe());
+IReadOnlyList<string> types = await GameSource.FindTypesAsync("Aki.Game", "Teleport", limit: 50);
+```
+
+Decompiled C# of what is in memory, with the engine of the `decompile` tool. Nothing blocks, not even on the game thread: every call is a task, several run side by side, and one ends with the `CancellationToken` it was given
+(without one: when the script is stopped). `OfMembersAsync(assembly, tokens)` gives a `DecompileResult` for each token; everywhere else what cannot be decompiled (no such assembly or type, an ambiguous name, more code than the
+limits allow) is a `DecompileException` that says why.
 
 ### Native hooks (`Hooks`)
 
@@ -268,7 +313,12 @@ callbacks. Hooking an address from another build of the game crashes the game: t
 
 The command interface between the managed and the native side (`native/hooks/HookService.h`) is plain text through a function pointer that the native side passes to `Entry.SetHookBridge`; the
 host test `LepidopteraExecutorHookTest` hooks functions of its own process (every mode, integer, float, double and stack arguments, patches, a full pool, removal and re-installation under running
-threads, stop and restart).
+threads, removal from inside the hooked function, a function that cannot be restored, stop and restart). `LepidopteraExecutorMonoHostTest` does it from a script, on a real Mono without the game
+(see `EXECUTOR_MONO_DIR` in `CMakeLists.txt`).
+
+Switching a hook stops the other threads of the game for a moment, and so does the garbage collector of Mono. So that the two never stop each other for good, the thread that switches counts as inside the
+runtime for that time (`native/mono/UnsafeRegion.h`), and the collector waits for it. A call works with one setting of the hook as a whole: also in the moment a hook is changed or removed it returns
+either what the hook was set to or what the function itself returns.
 
 ### Method hooks (`MethodHook`)
 
@@ -282,19 +332,70 @@ managed from the caller to the original. The address of the code is `RuntimeHelp
 | --- | --- |
 | `MethodHook.Install(method, before, after, arguments)`, `MethodHook.Install(type, "Name", ...)` | Hooks the method (a `MethodBase`, or the one method that the type declares with this name; `".ctor"` for the constructor) and returns the hook. `before` runs before the original, `after` after it, `arguments: true` boxes the arguments for the handlers (without it nothing is allocated for them). Throws with the reason for a method that cannot be hooked. |
 | `call.This`, `call.Method`, `call.ThreadId` | The object (null for static methods and for methods of structures), the method, the calling thread. |
-| `call.Argument(i)`, `call.Argument<T>(i)`, `call.SetArgument(i, value)` | The arguments from 0 (`this` is not counted); a change is what the original gets (the type is checked). By-reference parameters are passed on and not captured; a pointer is an `IntPtr`. |
+| `call.Argument(i)`, `call.Argument<T>(i)`, `call.SetArgument(i, value)` | The arguments from 0 (`this` is not counted); a change is what the original gets (the type is checked). By-reference parameters and spans are passed on and not captured; a pointer, also one to a function, is an `IntPtr`. |
 | `call.Skip(result)` | In `before`: the original is not called and the caller gets `result` (null = the default of the return type; for a method that returns nothing too). `after` handlers do not run for a skipped call. |
 | `call.Result` | In `after`: what the original returned; assign another value to replace it. |
 | `hook.Calls`, `hook.IsActive`, `hook.Error`, `hook.Method`, `hook.Owner` | The count of calls the hook's handlers took part in; `Error` is why a handler that threw switched the hook off (the game never sees that exception). |
-| `hook.Remove()`, `MethodHook.Active()` | Takes the hook off (the last hook on a method restores its code) and lists the hooks that are on. Hooks are removed when their script is unloaded and by the panic key. |
+| `hook.Remove()`, `MethodHook.Active()` | Takes the hook off (the last hook on a method restores its code) and lists the hooks that are on. Hooks are removed when their script is unloaded, by the panic key and by `Hooks.RemoveAll()`. |
 
-Several hooks may sit on one method (their handlers run in installation order); a call made inside a handler is not observed (no recursion into the hooks). Refused: generic methods and methods of
-generic types (the shared code takes a hidden argument), abstract methods, methods without a managed body (native, runtime, internal calls), methods that return by reference, the runtime library
-and the Executor's own code (the machinery runs on them), at most 255 different methods per session. A virtual method is hooked by its own body: hook the override you mean. A method that the JIT
+Several hooks may sit on one method (their handlers run in installation order; a call keeps the hooks it began with, one that is installed meanwhile takes part from the next call on); a call made inside a handler is not observed (no recursion into the hooks). Refused: generic methods and methods of
+generic types (the shared code takes a hidden argument), abstract methods, methods without a managed body (native, runtime, internal calls), methods that return by reference or return a span, methods of a structure that
+return a structure too large for a register, the runtime library and the Executor's own code (the machinery runs on them), at most 255 different methods per session. A virtual method is hooked by its own body: hook the override you mean. A method that the JIT
 copied into its callers (a tiny method, a property getter) is not seen from those callers: check `hook.Calls` after installing. The native engine refuses a method whose first instructions cannot be
-moved (shorter than five bytes of code); the error says so. Replacements and trampolines are never freed (a thread can be inside either when a hook is removed), and the native service refuses to
-release the engine once a detour was made, so the image stays mapped. The managed side is checked against the real runtime by the smoke test (`MethodHookCheck`: arguments, results, `Skip`,
+moved (shorter than five bytes of code); the error says so. Replacements and trampolines are never freed (a thread can be inside either when a hook is removed); neither is part of the image, so
+they outlive the native service when it stops. The managed side is checked against the real runtime by the smoke test (`MethodHookCheck`: arguments, results, `Skip`,
 exceptions, structures, enums, nullables, pointers, several hooks, four threads), the native side by `LepidopteraExecutorHookTest` (`plainDetours`).
+
+### Shaders of your own (`Shaders`)
+
+What the game draws can be drawn with a pixel shader of a script (Direct3D 12). [SHADERS.md](SHADERS.md) is the guide, with a whole example; this is the reference. A patch names a pixel shader of the game by its digest; the mesh, its animation, the buffers and textures, the place in the
+frame and all that comes after (anti-aliasing, bloom, tone mapping) stay the game's. When the patch goes, the game draws as before.
+
+```csharp
+long before = Shaders.PipelineCount;                       // which shader is it? have the thing drawn, then look at what the game has made for it
+mesh.SetMaterial(0, material); await Task.Delay(500);
+foreach (GamePipeline made in Shaders.Pipelines(before)) Print(made);
+
+ShaderBuild build = await Shaders.CompileFile(path);       // HLSL; or the bytes of a shader that was compiled elsewhere
+if (!build.Succeeded) { Print(build.Errors); return; }     // metal.hlsl(12,5): error: use of undeclared identifier 'colr'
+ShaderPatch patch = Shaders.Patch("6760C21516B7A79993E835C084433384", build.Code);
+Print(patch.State);                                        // ShaderPatchState { Pipelines = 1, Patched = 1, Failed = 0, Error = 0, Uses = 812 }
+patch.Update(build.Code, depthTest: ShaderDepth.GreaterEqual);   // another shader or other states, at once
+```
+
+| Member | Meaning |
+|---|---|
+| `Shaders.PipelineCount`, `Shaders.Pipelines(after)` | The number of the newest graphics pipeline the game has made, and those after a number, oldest first (256 at a time, the last 2048 are kept): digests and sizes of both shaders, the number of images drawn into, formats, depth test, culling, blending. |
+| `Shaders.CanCompile` | Whether the compiler is there. It is not installed with the Executor, since only people who write shaders need it: unpack `LepidopteraExecutor-modding.zip` of the release into the payload folder. |
+| `Shaders.CompileFile(path, options)`, `Shaders.Compile(source, options)` | A task that compiles HLSL in a process of its own, off the calling thread; it ends with the script. The `ShaderBuild` has `Succeeded`, the `Code` for `Patch`, `Errors` as a text, all `Messages` (`File`, `Line`, `Column`, `IsError`, `Text`) and `IsFromCache`. A text with an error is no exception; a missing file or a missing compiler is. |
+| `ShaderBuildOptions` | `Entry` (`main`), `Profile` (`ps_6_0`), `Defines` (`"NAME"` or `"NAME=value"`), `IncludeFolders`, `UseCache` (results are kept in `shader_cache` of the payload folder, by the text, its includes, the options and the compiler). |
+| `Shaders.Patch(digest, pixelShader, depthTest, depthWrite, cull)` | Draws with these bytes wherever the game draws with the pixel shader of the digest; without bytes only the states change. Throws with the reason for bytes that are no signed container, and when another script has the digest; the same script takes the place of its own patch. |
+| `patch.Update(pixelShader, depthTest, depthWrite, cull)` | Another shader or other states; what is not given is the game's own again. |
+| `Shaders.Patch(digest, pixelShader, pass)`, `patch.Update(pixelShader, pass)` | The same with a `ShaderPass`: `DepthTest`, `DepthWrite`, `Cull`, `Blend` (`Off`, `Over`, `Add`), and with a `Layer` also `Color` and `Depth` (`Game`, `Layer`, `None`), `Image` and `ReadsLayer`. |
+| `Shaders.CreateLayer(images, format, keyWidth, keyHeight)` | Up to four images and a depth buffer of the script's own, see below. Four in the process; removed with the script. |
+| `patch.State` | `Pipelines` of the game with this shader that are known, how many are `Patched`, how many the device refused (`Failed`, with the HRESULT in `Error`), and how often the game has chosen a patched one (`Uses`). |
+| `patch.Remove()` | Gives the drawing back to the game. Done when the script is unloaded and by the panic key. |
+| `Shaders.DigestOf(bytes)` | The digest of a compiled shader. |
+
+A shader can also be compiled outside of the game: `dxc -T ps_6_0 -E main -Fo own.dxil own.hlsl` (the output of the older fxc is refused beside the game's shaders). It gets what
+the game's own shader got: the outputs of the game's vertex shader as inputs, constant buffers and textures at the same registers. A shader that asks
+for more is refused by the device, and the game's stays. Patch before the game draws with the shader for the first time: the pipelines of a digest are remembered from its first patch on, and for an earlier one the
+material has to change a render state (two-sided, for example) so that the game makes a new pipeline. A digest belongs to one shader and not to one object: use a material that nothing else has, or a number the
+shader can read (`SetCustomPrimitiveDataVector4`), to tell objects apart. It changes with an update of the game. How it works is described in [SHADERS.md](SHADERS.md).
+
+A **layer** is a place of the script's own to draw into. With the layer's depth buffer a body hides only itself and not behind the scene; into an image of the layer it can leave a mark that a later
+shader reads. So a script knows, pixel by pixel, which part of a body is in the open:
+
+```csharp
+ShaderLayer layer = Shaders.CreateLayer(images: 1, keyWidth: 61, keyHeight: 7);
+Shaders.Patch(first, mark, new ShaderPass { Layer = layer, Color = ShaderTarget.Layer });                                  // by the game's depth: a mark in image 0
+Shaders.Patch(second, coat, new ShaderPass { Layer = layer, Depth = ShaderTarget.Layer, ReadsLayer = true });              // by its own depth, on the picture; reads the mark
+```
+
+The images are as large as the part of the screen the game draws into and empty at the beginning of every frame; they exist from the frame after the first patched draw on (`layer.State.Generation` is no
+longer 0). To read them, make a texture of the game with exactly the key size then (`UKismetRenderingLibrary.CreateRenderTarget2D(world, 61, 7, ...)`, a size nothing else has) and give it to a texture
+parameter of the reading material: in the shader, `Texture2DArray` at the register of that texture is the layer. When `Generation` changes (another resolution), make the texture again. The order in which
+the game draws translucent things is that of `SetTranslucentSortPriority`.
 
 ### The task manager
 
@@ -360,7 +461,7 @@ Live check compiles the active document 0.8 s after the last edit and shows squi
 ## 4. Diagnostics for a mapper
 
 `Lepidoptera_ExecutorWords[16]` (exported, plain 32-bit words, safe to read from Lua): 0 runtime state (0 stopped, 1 ready, 2 failed),
-1 start failure stage (0 none, 1 payload directory missing, 2 coreclr module not found, 3 exports unreadable, 4 export missing, 5 thread attach
+1 start failure stage (0 none, 1 payload directory missing, 2 coreclr module not found, 3 no longer given, 4 export missing, 5 thread attach
 failed, 6 image open failed, 7 assembly load failed, 8 class not found, 9 method not found, 10 managed start failed), 2 core image bytes,
 3 submit count, 4 polls that returned output, 5 last submit accepted (1/0), 6 tick count. `executor.log` in the payload folder records
 every compile (`compiled in N ms, succeeded=...`), every run, assembly resolves and failures.

@@ -67,10 +67,12 @@ The IDE follows Visual Studio. What exists, besides the editor, completion, hove
 - **Projects of several files**: `// include: lib/helpers.cs, other.cs` in a script, or a folder with `project.exec` (`entry = main.cs`, `exclude = old/*.cs`, `config = Debug`, `references = game`) whose every file is built
   together; Run on any file of the project runs its entry. Errors name their file (the Error List has a File column and opens it), exception frames name file and line from the PDB, completion, hover,
   F12, references and rename see all the files.
+- **Check while typing**: a file is parsed again only around the edit, and after an edit inside a body only that file is checked (0.2 s in a project of 47000 lines, where the whole takes 5 s). The warnings
+  about fields that are never used need every file: while you type they are those of the last whole check, Build, Run and the tools of the MCP server find them anew.
 - **Navigation**: Go to File (`Ctrl+P`, letters in order), Go to Line (`Ctrl+G`), Back and Forward (`Alt+Left/Right` or `Ctrl+-` / `Ctrl+Shift+-`, the mouse side buttons, the toolbar) through the places of jumps, `Ctrl+PageUp/PageDown` for the previous and next tab, the navigation bar's right list holds the
   members of the file with the one at the caret shown, F12 into another file of the project.
 - **Symbols**: Find All References (`Shift+F12`, or a click on the **Code Lens** note after a declaration) fills the References panel; the other places of the symbol under the caret are highlighted;
-  `F2` renames the symbol in every file of the project (open files are edited, others are rewritten; the undo history of an edited tab starts again). Hover and parameter help show the `///` and the
+  `F2` renames the symbol in every file of the project, with what overrides or implements it, constructors, calls of extension methods and the properties of records; a name that a library fixes is refused (open files are edited, others are rewritten; the undo history of an edited tab starts again). Hover and parameter help show the `///` and the
   .NET XML documentation.
 - **Find in Files** (`Ctrl+Shift+F`): text or regular expression, with or without case, over all scripts; the hits open at their place.
 - **Tabs**: middle click closes, a context menu (Close, Close Others, Close All, Save, Copy Path), a question before closing a changed tab, Save All (`Ctrl+Shift+S`), reopen a closed tab (`Ctrl+Shift+T`),
