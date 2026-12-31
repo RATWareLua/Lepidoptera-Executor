@@ -75,7 +75,7 @@ Your shader takes the seat of the game's, so it gets what sat there:
 * **Inputs**: what the vertex shader of the game writes. The names and the order have to match; an input the vertex shader does not write makes the device refuse the pipeline (`State.Failed`).
 * **Buffers and textures**: at the registers the game binds for the material.
 
-For the three translucent materials below this is the head to begin with (game 4.0):
+For the three translucent materials below this is the head to begin with (game 4.0.13):
 
 ```hlsl
 cbuffer View : register(b0) { float4 view[376]; };        // the camera and the frame
@@ -92,7 +92,7 @@ struct Input {
 
 | Material (`/Game/Aki/Render/Shaders/Effect/EffectMaterial/...`) | Digest | |
 |---|---|---|
-| `SkeletalMesh/M_SimpleEffect_SK.M_SimpleEffect_SK` | `26A43CFADA931759EA4E4AA693F399FF` | `picture[4]`; samples its parameter `Base` at `t1` |
+| `SkeletalMesh/M_SimpleEffect_SK.M_SimpleEffect_SK` | `01AEEE6710F82327B00DCFB8253A0FD2` | `picture[4]`; samples its parameter `Base` at `t1` |
 | `CharacterMesh/M_SimpleEffect_CM.M_SimpleEffect_CM` | `1360D6D08596F021F586131A6C7A7FDC` | `picture[2]` |
 | `CharacterMesh/M_AdvancedEffect_CM.M_AdvancedEffect_CM` | `30CD0F26B4F64CC47E0003192DE9430A` | `picture[2]` |
 
@@ -245,6 +245,15 @@ A few habits that pay:
 A digest belongs to one version of a shader. When an update changes the material, `Pipelines` stays 0 and nothing is drawn wrongly: look the digest up again, and check the head of the shader if the device
 refuses it.
 
+Often only the pixel shader is another one. Then the new digest stands beside the old vertex shader, and what your shader gets has not changed:
+
+```csharp
+const string Vertex = "4DCFEB8B20D4BE7C01DFA65E87FD679A";   // GamePipeline.VertexShader of the material, noted when it still worked
+for (var part = Shaders.Pipelines(); part.Count > 0; part = Shaders.Pipelines(part[^1].Number))
+    foreach (GamePipeline made in part)
+        if (made.VertexShader == Vertex && made.IsBlended) Print(made.PixelShader);
+```
+
 * Pixel shaders of Direct3D 12 only; no vertex, compute or mesh shaders.
 * 32 patches at once in the process, 4 layers, 4 images in a layer.
 * A shader cannot ask for a buffer or a texture that the game does not bind for the material. The only door is a texture parameter of the material, and the layer comes in through it.
@@ -252,7 +261,7 @@ refuses it.
 
 ## The whole example
 
-Save it as `scripts\shader_example.cs`. The material and the digest are those of Wuthering Waves 4.0.
+Save it as `scripts\shader_example.cs`. The material and the digest are those of Wuthering Waves 4.0.13.
 
 ```csharp
 // references: game
@@ -261,7 +270,7 @@ Save it as `scripts\shader_example.cs`. The material and the digest are those of
 using UnrealEngine;
 
 const string Material = "/Game/Aki/Render/Shaders/Effect/EffectMaterial/SkeletalMesh/M_SimpleEffect_SK.M_SimpleEffect_SK";
-const string Digest = "26A43CFADA931759EA4E4AA693F399FF";   // of its pixel shader in game 4.0; an update changes it
+const string Digest = "01AEEE6710F82327B00DCFB8253A0FD2";   // of its pixel shader in game 4.0.13; an update changes it
 
 ShaderBuild build = await Shaders.Compile("""
     cbuffer View : register(b0) { float4 view[376]; };
